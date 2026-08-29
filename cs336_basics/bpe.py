@@ -6,8 +6,10 @@ from collections.abc import Iterable
 from sortedcontainers import SortedSet
 import regex as re
 import pickle
-from itertools import chain
+from itertools import chain, islice
+from functools import lru_cache
 import cProfile
+from tqdm.auto import tqdm
 
 PAT = r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
 
@@ -122,7 +124,7 @@ class DecLink:
         self.n = len(self.data)
         self.l = [i - 1 for i in range(self.n + 1)]
         self.r = [i + 1 for i in range(self.n + 1)]
-        self.alive = set(range(self.n + 1))  # 调试用
+        # self.alive = set(range(self.n + 1))  # 调试用
 
     def get_init_pairs(self):
         return [((self.data[i - 1:i], self.data[i:i + 1]), i) for i in range(1, self.n)]
@@ -131,26 +133,26 @@ class DecLink:
         return 0 <= x <= self.n
 
     def remove(self, x: int):
-        assert self.valid(x) and x in self.alive
+        # assert self.valid(x) and x in self.alive
         l1, r1 = self.l[x], self.r[x]
-        assert self.valid(l1) and self.valid(r1) and l1 in self.alive and r1 in self.alive
+        # assert self.valid(l1) and self.valid(r1) and l1 in self.alive and r1 in self.alive
         add_pairs, rem_pairs = [], []
         l2, r2 = self.l[l1], self.r[r1]
         sl1, s, sr1 = self.data[l1:x], self.data[l1:r1], self.data[x:r1]
         # rem_pairs.append(((sl1, sr1), x))
         if self.valid(l2):
-            assert l2 in self.alive
+            # assert l2 in self.alive
             sl2 = self.data[l2:l1]
             rem_pairs.append(((sl2, sl1), l1))
             add_pairs.append(((sl2, s), l1))
         if self.valid(r2):
-            assert r2 in self.alive
+            # assert r2 in self.alive
             sr2 = self.data[r1:r2]
             rem_pairs.append(((sr1, sr2), r1))
             add_pairs.append(((s, sr2), r1))
         self.r[l1] = self.r[x]
         self.l[r1] = self.l[x]
-        self.alive.remove(x)
+        # self.alive.remove(x)
         return add_pairs, rem_pairs
 
 
@@ -233,7 +235,6 @@ class Tokenizer:
             self.special_pat = None
             self.special_set = set()
 
-
     @classmethod
     def from_files(cls, vocab_filepath: str, merges_filepath: str, special_tokens: list[str] | None = None):
         with open(vocab_filepath, 'rb') as f:
@@ -242,6 +243,7 @@ class Tokenizer:
             merges = pickle.load(f)
         return cls(vocab, merges, special_tokens)
 
+    @lru_cache(maxsize=65536)
     def encode_pre_token(self, p_tok: str) -> list[int]:
         a = DecLink(p_tok)
         s = SortedSet()
@@ -278,19 +280,17 @@ class Tokenizer:
                 res += chain.from_iterable(map(self.encode_pre_token, re.findall(PAT, s)))
         return res
 
-
-    def encode_iterable(self, iterable: Iterable[str]) -> Iterable[int]:
-        for s in iterable:
+    def encode_iterable(self, iterable: Iterable[str], log_tot: int = 0) -> Iterable[int]:
+        for s in (tqdm(iterable, total=log_tot) if log_tot > 0 else iterable):
             yield from self.encode(s)
-
 
     def decode(self, ids: list[int]) -> str:
         return b''.join(map(self.vocab.__getitem__, ids)).decode('utf-8', errors='replace')
 
 
 if __name__ == "__main__":
-    # pr = cProfile.Profile()
-    # pr.enable()
+    pr = cProfile.Profile()
+    pr.enable()
     # # p_res = pre_tokenize('../tests/fixtures/corpus.en', ['<|endoftext|>'])
     # vocab, merges = train('../data/TinyStoriesV2-GPT4-train.txt', 10000, ['<|endoftext|>'])
     # with open('vocab.pkl', 'wb') as f:
@@ -300,9 +300,13 @@ if __name__ == "__main__":
     #
     # # with open('pre_token.json', 'w') as out_file:
     # #     json.dump(p_res, out_file)
-    # pr.disable()
-    # pr.print_stats('tottime')
     tokenizer = Tokenizer.from_files('vocab_tinystories.pkl', 'merges_tinystories.pkl', ['<|endoftext|>'])
-    print(tokenizer.encode_pre_token('hello'))
+    with open('../data/TinyStoriesV2-GPT4-train.txt', 'r') as f:
+        for s in islice(f, 50000):
+            tokenizer.encode(s)
+    print(tokenizer.encode_pre_token.cache_info())
+
+    pr.disable()
+    pr.print_stats('tottime')
 
 # , vocab_size: int, special_tokens: list[str]
