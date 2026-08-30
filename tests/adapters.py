@@ -9,6 +9,7 @@ import torch
 from jaxtyping import Bool, Float, Int
 from torch import Tensor
 import cs336_basics.bpe
+import cs336_basics.layers
 
 
 def run_linear(
@@ -29,8 +30,9 @@ def run_linear(
     Returns:
         Float[Tensor, "... d_out"]: The transformed output of your linear module.
     """
-
-    raise NotImplementedError
+    l = cs336_basics.layers.Linear(d_in, d_out, dtype=torch.float)
+    l.load_state_dict({'weight': weights})
+    return l.forward(in_features)
 
 
 def run_embedding(
@@ -52,7 +54,9 @@ def run_embedding(
         Float[Tensor, "... d_model"]: Batch of embeddings returned by your Embedding layer.
     """
 
-    raise NotImplementedError
+    emb = cs336_basics.layers.Embedding(vocab_size, d_model, dtype=torch.float)
+    emb.load_state_dict({'weight': weights})
+    return emb.forward(token_ids)
 
 
 def run_swiglu(
@@ -84,7 +88,11 @@ def run_swiglu(
     # swiglu.w1.weight.data = w1_weight
     # swiglu.w2.weight.data = w2_weight
     # swiglu.w3.weight.data = w3_weight
-    raise NotImplementedError
+    swiglu = cs336_basics.layers.SwiGLU(d_model, d_ff, dtype=torch.float)
+    swiglu.w1.weight.data = w1_weight
+    swiglu.w2.weight.data = w2_weight
+    swiglu.w3.weight.data = w3_weight
+    return swiglu.forward(in_features)
 
 
 def run_scaled_dot_product_attention(
@@ -105,7 +113,7 @@ def run_scaled_dot_product_attention(
     Returns:
         Float[Tensor, " ... queries d_v"]: Output of SDPA
     """
-    raise NotImplementedError
+    return cs336_basics.layers.scaled_dot_product_attention(Q, K, V, mask)
 
 
 def run_multihead_self_attention(
@@ -139,7 +147,10 @@ def run_multihead_self_attention(
         Float[Tensor, " ... sequence_length d_model"]: Tensor with the output of running your optimized, batched multi-headed attention
         implementation with the given QKV projection weights and input features.
     """
-    raise NotImplementedError
+    mha = cs336_basics.layers.CausalMHA(d_model, num_heads)
+    mha.qkv_proj.weight.data = torch.cat([q_proj_weight, k_proj_weight, v_proj_weight], dim=0)
+    mha.output_proj.weight.data = o_proj_weight
+    return mha.forward(in_features)
 
 
 def run_multihead_self_attention_with_rope(
@@ -179,7 +190,11 @@ def run_multihead_self_attention_with_rope(
         Float[Tensor, " ... sequence_length d_model"]: Tensor with the output of running your optimized, batched multi-headed attention
         implementation with the given QKV projection weights and input features.
     """
-    raise NotImplementedError
+    rope = cs336_basics.layers.RoPE(theta, d_model // num_heads, max_seq_len)
+    mha = cs336_basics.layers.CausalMHA(d_model, num_heads, rope)
+    mha.qkv_proj.weight.data = torch.cat([q_proj_weight, k_proj_weight, v_proj_weight], dim=0)
+    mha.output_proj.weight.data = o_proj_weight
+    return mha.forward(in_features, token_positions)
 
 
 def run_rope(
@@ -201,7 +216,20 @@ def run_rope(
     Returns:
         Float[Tensor, " ... sequence_length d_k"]: Tensor with RoPEd input.
     """
-    raise NotImplementedError
+    rope = cs336_basics.layers.RoPE(theta, d_k, max_seq_len)
+    return rope.forward(in_query_or_key, token_positions)
+
+
+def merge_qkv_proj(weights: dict[str, Tensor]):
+    """
+    处理他给的 state_dict，合并 q,k,v 的proj 矩阵
+    """
+    t = 'attn.output_proj.weight'
+    a = [s.removesuffix(t) for s in weights.keys() if s.endswith(t)]
+    for i in a:
+        weights[i + 'attn.qkv_proj.weight'] = torch.cat([weights[i + f'attn.{x}_proj.weight'] for x in 'qkv'], dim=0)
+        for x in 'qkv':
+            del weights[i + f'attn.{x}_proj.weight']
 
 
 def run_transformer_block(
@@ -274,7 +302,11 @@ def run_transformer_block(
         Float[Tensor, "batch sequence_length d_model"] Tensor with the output of
         running the Transformer block on the input features while using RoPE.
     """
-    raise NotImplementedError
+    rope = cs336_basics.layers.RoPE(theta, d_model // num_heads, max_seq_len)
+    transformer = cs336_basics.layers.TransformerBlock(d_model, num_heads, d_ff, rope)
+    merge_qkv_proj(weights)
+    transformer.load_state_dict(weights)
+    return transformer.forward(in_features)
 
 
 def run_transformer_lm(
@@ -356,7 +388,11 @@ def run_transformer_lm(
         Float[Tensor, "batch_size sequence_length vocab_size"]: Tensor with the predicted unnormalized
         next-word distribution for each token.
     """
-    raise NotImplementedError
+    lm = cs336_basics.layers.TransformerLM(vocab_size, context_length, d_model, num_layers, num_heads, d_ff, rope_theta)
+    merge_qkv_proj(weights)
+    lm.load_state_dict(weights)
+    return lm.forward(in_indices)
+
 
 
 def run_rmsnorm(
@@ -379,7 +415,9 @@ def run_rmsnorm(
         Float[Tensor,"... d_model"]: Tensor of with the same shape as `in_features` with the output of running
         RMSNorm of the `in_features`.
     """
-    raise NotImplementedError
+    rms = cs336_basics.layers.RMSNorm(d_model, eps, dtype=torch.float)
+    rms.load_state_dict({'weight': weights})
+    return rms.forward(in_features)
 
 
 def run_silu(in_features: Float[Tensor, " ..."]) -> Float[Tensor, " ..."]:
@@ -393,7 +431,7 @@ def run_silu(in_features: Float[Tensor, " ..."]) -> Float[Tensor, " ..."]:
         Float[Tensor,"..."]: of with the same shape as `in_features` with the output of applying
         SiLU to each element.
     """
-    raise NotImplementedError
+    return cs336_basics.layers.silu(in_features)
 
 
 def run_get_batch(
@@ -432,7 +470,7 @@ def run_softmax(in_features: Float[Tensor, " ..."], dim: int) -> Float[Tensor, "
         Float[Tensor, "..."]: Tensor of with the same shape as `in_features` with the output of
         softmax normalizing the specified `dim`.
     """
-    raise NotImplementedError
+    return cs336_basics.layers.softmax(in_features, dim)
 
 
 def run_cross_entropy(
@@ -590,6 +628,5 @@ def run_train_bpe(
                 representing that <token1> was merged with <token2>.
                 Merges are ordered by order of creation.
     """
-    # raise NotImplementedError
     vocab, merge = cs336_basics.bpe.train(input_path, vocab_size, special_tokens)
     return dict(enumerate(vocab)), merge
