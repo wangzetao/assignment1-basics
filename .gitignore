@@ -248,6 +248,10 @@ http-client.private.env.json
 
 temp/
 data/
+runs/
+outputs/
+wandb/
+multirun/
 
 .ruff_cache/
 *.zip

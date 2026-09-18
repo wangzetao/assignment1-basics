@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterable
-from typing import IO, Any, BinaryIO
+from typing import IO, Any, BinaryIO, cast
 
 import numpy.typing as npt
 import torch
@@ -11,6 +11,7 @@ from torch import Tensor
 import cs336_basics.bpe
 import cs336_basics.layers
 import cs336_basics.optim
+import cs336_basics.training
 
 
 def run_linear(
@@ -395,7 +396,6 @@ def run_transformer_lm(
     return lm.forward(in_indices)
 
 
-
 def run_rmsnorm(
         d_model: int,
         eps: float,
@@ -455,7 +455,7 @@ def run_get_batch(
         is the sampled input sequences, and the second tuple item is the corresponding
         language modeling labels.
     """
-    raise NotImplementedError
+    return cs336_basics.training.get_batch(dataset, batch_size, context_length, device)
 
 
 def run_softmax(in_features: Float[Tensor, " ..."], dim: int) -> Float[Tensor, " ..."]:
@@ -501,7 +501,7 @@ def run_gradient_clipping(parameters: Iterable[torch.nn.Parameter], max_l2_norm:
 
     The gradients of the parameters (parameter.grad) should be modified in-place.
     """
-    raise NotImplementedError
+    cs336_basics.optim.gradient_clipping(parameters, max_l2_norm)
 
 
 def get_adamw_cls() -> Any:
@@ -536,7 +536,8 @@ def run_get_lr_cosine_schedule(
     Returns:
         Learning rate at the given iteration under the specified schedule.
     """
-    raise NotImplementedError
+    return cs336_basics.optim.get_lr_cosine_schedule(it, max_learning_rate, min_learning_rate, warmup_iters,
+                                                     cosine_cycle_iters)
 
 
 def run_save_checkpoint(
@@ -555,7 +556,7 @@ def run_save_checkpoint(
             we've completed.
         out (str | os.PathLike | BinaryIO | IO[bytes]): Path or file-like object to serialize the model, optimizer, and iteration to.
     """
-    raise NotImplementedError
+    cs336_basics.training.save_checkpoint(model, optimizer, iteration, out)
 
 
 def run_load_checkpoint(
@@ -576,7 +577,7 @@ def run_load_checkpoint(
     Returns:
         int: the previously-serialized number of iterations.
     """
-    raise NotImplementedError
+    return cs336_basics.training.load_checkpoint(src, model, optimizer)
 
 
 def get_tokenizer(

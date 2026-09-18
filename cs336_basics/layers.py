@@ -33,6 +33,7 @@ class RMSNorm(nn.Module):
         self.eps = eps
 
     def forward(self, x: Float[Tensor, " ... d_model"]) -> Float[Tensor, " ... d_model"]:
+        # return x # LAYER_NORM_ABLATION
         in_dtype = x.dtype
         x = x.to(torch.float32)
 
@@ -49,10 +50,11 @@ class SwiGLU(nn.Module):
         super().__init__()
         self.w1 = Linear(d_model, d_ff, device, dtype)
         self.w2 = Linear(d_ff, d_model, device, dtype)
-        self.w3 = Linear(d_model, d_ff, device, dtype)
+        self.w3 = Linear(d_model, d_ff, device, dtype) # SWIGLU
 
     def forward(self, x: Float[Tensor, " ... d_model"]) -> Float[Tensor, " ... d_model"]:
         return self.w2(silu(self.w1(x)) * self.w3(x))
+        # return self.w2(silu(self.w1(x))) # SILU (SWIGLU_ABLATION)
 
 
 class RoPE(nn.Module):
@@ -60,12 +62,18 @@ class RoPE(nn.Module):
         super().__init__()
         thetas = torch.outer(torch.arange(max_seq_len, device=device),
                              theta ** (-torch.arange(d_k / 2, device=device) / (d_k / 2)))
-        self.R = nn.Buffer(torch.exp(1j * thetas), persistent=False)
+        self.R_cos = nn.Buffer(thetas.cos(), persistent=False)
+        self.R_sin = nn.Buffer(thetas.sin(), persistent=False)
 
     def forward(self, x: Float[Tensor, " ... sequence_length d_k"],
                 token_positions: Int[Tensor, " ... sequence_length"]) -> Float[Tensor, " ... sequence_length d_k"]:
-        x = self.R[token_positions] * torch.view_as_complex(x.unflatten(-1, (-1, 2)))
-        return torch.view_as_real(x).flatten(start_dim=-2)
+        # return x # NOPE (NO_POS_EMB)
+        x = x.unflatten(-1, (-1, 2))
+        x0 = x[..., 0]
+        x1 = x[..., 1]
+        y0 = self.R_cos[token_positions] * x0 - self.R_sin[token_positions] * x1
+        y1 = self.R_sin[token_positions] * x0 + self.R_cos[token_positions] * x1
+        return torch.stack((y0, y1), dim=-1).flatten(-2)
 
 
 def softmax(x: Float[Tensor, "..."], dim: int) -> Float[Tensor, "..."]:
@@ -91,6 +99,7 @@ class CausalMHA(nn.Module):
         self.qkv_proj = Linear(d_model, 3 * d_model, device, dtype)
         self.output_proj = Linear(d_model, d_model, device, dtype)
         self.rope = rope
+        self.device = device
 
     def forward(self, x: Float[Tensor, "... sequence_length d_model"],
                 token_positions: Int[Tensor, " ... sequence_length"] | None = None):
@@ -100,7 +109,7 @@ class CausalMHA(nn.Module):
         if self.rope is not None:
             qkv[:2] = self.rope(qkv[:2], torch.arange(sequence_length) if token_positions is None else token_positions)
         mha = scaled_dot_product_attention(*qkv, mask=torch.tril(
-            torch.ones((sequence_length, sequence_length), dtype=torch.bool)))
+            torch.ones((sequence_length, sequence_length), device=self.device, dtype=torch.bool)))
         return self.output_proj(rearrange(mha, 'h ... sequence_length d_kv -> ... sequence_length (h d_kv)'))
 
 
@@ -117,6 +126,8 @@ class TransformerBlock(nn.Module):
         Tensor, "batch sequence_length d_model"]:
         x = x + self.attn(self.ln1(x))
         x = x + self.ffn(self.ln2(x))
+        # x = self.ln1(x + self.attn(x)) # POST_NORM (PRE_NORM_ABLATION)
+        # x = self.ln2(x + self.ffn(x))
         return x
 
 
@@ -125,11 +136,13 @@ class TransformerLM(nn.Module):
                  rope_theta: float, device: torch.device | None = None, dtype: torch.dtype | None = None):
         super().__init__()
         self.rope = RoPE(rope_theta, d_model // num_heads, context_length, device)
-        self.token_embeddings = Embedding(vocab_size, d_model)
+        self.token_embeddings = Embedding(vocab_size, d_model, device, dtype)
         self.layers = nn.Sequential(
             *(TransformerBlock(d_model, num_heads, d_ff, self.rope, device, dtype) for _ in range(num_layers)))
         self.ln_final = RMSNorm(d_model, device=device, dtype=dtype)
         self.lm_head = Linear(d_model, vocab_size, device, dtype)
+        self.device = device
+        self.context_length = context_length
 
     def forward(self, x: Int[Tensor, " batch_size sequence_length"]) -> Float[Tensor, " batch_size sequence_length vocab_size"]:
         return self.lm_head(self.ln_final(self.layers(self.token_embeddings(x))))

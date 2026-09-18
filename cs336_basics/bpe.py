@@ -9,6 +9,7 @@ import pickle
 from itertools import chain, islice
 from functools import lru_cache
 import cProfile
+import codecs
 from tqdm.auto import tqdm
 
 PAT = r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
@@ -285,7 +286,12 @@ class Tokenizer:
             yield from self.encode(s)
 
     def decode(self, ids: list[int]) -> str:
+        # return ''.join(self.decode_iterable(ids))
         return b''.join(map(self.vocab.__getitem__, ids)).decode('utf-8', errors='replace')
+
+    def decode_iterable(self, ids: Iterable[int]) -> Iterable[str]:
+        decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
+        return (decoder.decode(self.vocab[i]) for i in ids)
 
 
 if __name__ == "__main__":

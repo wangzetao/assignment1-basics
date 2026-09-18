@@ -1,0 +1,7 @@
+batch_size: 256
+iter: 5000
+log_interval: 5
+valid_interval: 125
+valid_batches: 5
+save_interval: 250
+milestone_interval: 1250
