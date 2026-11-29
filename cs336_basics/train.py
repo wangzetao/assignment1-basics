@@ -11,7 +11,7 @@ app = modal.App("cs336-1", image=image)
 
 
 @app.function(gpu="B200",
-              timeout=7200,
+              timeout=2700,
               max_containers=1,
               volumes={'/cs336-1': modal.Volume.from_name("cs336-1-vol", create_if_missing=False)},
               secrets=[modal.Secret.from_name("wandb-secret")],
@@ -20,7 +20,7 @@ app = modal.App("cs336-1", image=image)
                   'WANDB_DIR': '/cs336-1/runs/wandb'
               })
 def train(cfg_dict: dict, version: str):
-    assert version == 'ephemeral' or version == 'v1.2'
+    assert version == 'ephemeral' or version == 'v2.1'
     Training(OmegaConf.create(cfg_dict)).train()
 
 
@@ -31,9 +31,9 @@ def main(cfg: DictConfig):
     if cfg.remote:
         with app.run(detach=True):
             train.spawn(cfg_dict, 'ephemeral')
-        # modal.Function.from_name('cs336-1', 'train').spawn(cfg_dict, 'v1.2')
+        # modal.Function.from_name('cs336-1', 'train').spawn(cfg_dict, 'v2.1')
     else:
-        train.local(cfg_dict, 'v1.2')
+        train.local(cfg_dict, 'v2.1')
 
 
 if __name__ == "__main__":

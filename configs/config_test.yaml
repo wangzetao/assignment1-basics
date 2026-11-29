@@ -1,0 +1,51 @@
+data:
+  train: 'data/TinyStoriesV2-GPT4-train.npy'
+  valid: 'data/TinyStoriesV2-GPT4-valid.npy'
+
+dir: ''
+output: 'runs/test11'
+output_timestamp: false
+resume: null
+seed: 6767
+device: cpu
+remote: false
+compile: false
+f32mm_precision: highest
+autocast: true
+
+grad_max_l2_norm: 1.0
+
+schedule:
+  batch_size: 32
+  iter: 5000
+  log_interval: 10
+  valid_interval: 250
+  valid_batches: 20
+  save_interval: 1000
+  milestone_interval: 5000
+
+model:
+  vocab_size: 10000
+  context_length: 256
+  d_model: 512
+  num_layers: 4
+  num_heads: 16
+  d_ff: 1344
+  rope_theta: 10000
+  weight_tie: true
+
+optimizer:
+  weight_decay: 0.01
+  betas: [0.9, 0.999]
+  eps: 1e-8
+
+lr:
+  max_lr: 1e-3
+  min_lr_ratio: 0.1
+  warmup_ratio: 0.02
+  cosine_ratio: 1.0
+
+wandb:
+  entity: "wangzhazha21-"
+  project: "my-awesome-project"
+

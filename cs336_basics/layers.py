@@ -5,10 +5,11 @@ from jaxtyping import Float, Int, Bool
 
 
 class Linear(nn.Module):
-    def __init__(self, in_features, out_features, device=None, dtype=None):
+    def __init__(self, in_features, out_features, device=None, dtype=None, std=None):
         super().__init__()
         self.weight = nn.Parameter(torch.empty((out_features, in_features), device=device, dtype=dtype))
-        std = (2 / (in_features + out_features)) ** 0.5
+        if std is None:
+            std = (2 / (in_features + out_features)) ** 0.5
         nn.init.trunc_normal_(self.weight, 0, std, -3 * std, 3 * std)
 
     def forward(self, x: Float[Tensor, " ... d_in"]) -> Float[Tensor, " ... d_out"]:
@@ -50,7 +51,7 @@ class SwiGLU(nn.Module):
         super().__init__()
         self.w1 = Linear(d_model, d_ff, device, dtype)
         self.w2 = Linear(d_ff, d_model, device, dtype)
-        self.w3 = Linear(d_model, d_ff, device, dtype) # SWIGLU
+        self.w3 = Linear(d_model, d_ff, device, dtype)  # SWIGLU
 
     def forward(self, x: Float[Tensor, " ... d_model"]) -> Float[Tensor, " ... d_model"]:
         return self.w2(silu(self.w1(x)) * self.w3(x))
@@ -133,16 +134,21 @@ class TransformerBlock(nn.Module):
 
 class TransformerLM(nn.Module):
     def __init__(self, vocab_size: int, context_length: int, d_model: int, num_layers: int, num_heads: int, d_ff: int,
-                 rope_theta: float, device: torch.device | None = None, dtype: torch.dtype | None = None):
+                 rope_theta: float, device: torch.device | None = None, dtype: torch.dtype | None = None,
+                 weight_tie: bool = False):
         super().__init__()
         self.rope = RoPE(rope_theta, d_model // num_heads, context_length, device)
         self.token_embeddings = Embedding(vocab_size, d_model, device, dtype)
         self.layers = nn.Sequential(
             *(TransformerBlock(d_model, num_heads, d_ff, self.rope, device, dtype) for _ in range(num_layers)))
         self.ln_final = RMSNorm(d_model, device=device, dtype=dtype)
-        self.lm_head = Linear(d_model, vocab_size, device, dtype)
+        self.lm_head = Linear(d_model, vocab_size, device, dtype,
+                              std=(1 / d_model) ** 0.5 if weight_tie else None) # WEIGHT_TIE (ABLATION)
+        if weight_tie:
+            self.token_embeddings.weight = self.lm_head.weight  # WEIGHT_TIE (ABLATION)
         self.device = device
         self.context_length = context_length
 
-    def forward(self, x: Int[Tensor, " batch_size sequence_length"]) -> Float[Tensor, " batch_size sequence_length vocab_size"]:
+    def forward(self, x: Int[Tensor, " batch_size sequence_length"]) -> Float[
+        Tensor, " batch_size sequence_length vocab_size"]:
         return self.lm_head(self.ln_final(self.layers(self.token_embeddings(x))))

@@ -57,6 +57,7 @@ def load_checkpoint(
 
 class Training:
     def __init__(self, cfg: DictConfig):
+        self.start = time.perf_counter()
         timestamp = datetime.now(ZoneInfo("Asia/Shanghai")).strftime("-%Y%m%d-%H%M%S")
         self.output_dir = cfg.dir + cfg.output + (timestamp if cfg.output_timestamp else '') + '/'
         Path(self.output_dir).mkdir(parents=True, exist_ok=True)
@@ -90,7 +91,7 @@ class Training:
         self.train_rng = np.random.default_rng(seed=cfg.seed ** 2)
         self.valid_rng = np.random.default_rng(seed=cfg.seed ** 3)
         self.model = layers.TransformerLM(**cfg.model, device=self.device)
-        self.model_compiled = torch.compile(self.model) if cfg.compile else self.model
+        self.model_compiled = torch.compile(self.model, backend='aot_eager') if cfg.compile else self.model
         self.opt = optim.AdamW(self.model.parameters(), 0, **cfg.optimizer)
         self.it = 0
         self.best_valid_loss = np.inf
@@ -106,9 +107,12 @@ class Training:
         save_checkpoint_safe(self.model, self.opt, self.it, f"{self.output_dir}{name}.pt")
 
     def get_lr(self):
+        warmup = OmegaConf.select(self.cfg, "lr.warmup_iters",
+                                  default=round(self.cfg.lr.warmup_ratio * self.cfg.schedule.iter))
+        cosine = OmegaConf.select(self.cfg, "lr.cosine_iters",
+                                  default=round(self.cfg.lr.cosine_ratio * self.cfg.schedule.iter))
         return optim.get_lr_cosine_schedule(self.it, self.cfg.lr.max_lr, self.cfg.lr.max_lr * self.cfg.lr.min_lr_ratio,
-                                            round(self.cfg.lr.warmup_ratio * self.cfg.schedule.iter),
-                                            round(self.cfg.lr.cosine_ratio * self.cfg.schedule.iter))
+                                            warmup, cosine)
 
     def train_step(self):
         self.model.train()
@@ -116,13 +120,17 @@ class Training:
         self.opt.zero_grad()
         x, y_targets = get_batch(self.train_data, self.cfg.schedule.batch_size,
                                  self.cfg.model.context_length, self.device, self.train_rng)
-        logits = self.model_compiled(x)
-        loss = optim.cross_entropy(logits, y_targets)
-        loss.backward()
+        with torch.autocast(device_type=self.device.type, dtype=torch.bfloat16,
+                            enabled=OmegaConf.select(self.cfg, 'autocast', default=False)):
+            logits = self.model_compiled(x)
+            assert torch.all(torch.isfinite(logits)).item()
+            loss = optim.cross_entropy(logits, y_targets)
+            assert torch.all(torch.isfinite(loss)).item()
+            loss.backward()
         norm = optim.gradient_clipping(self.model.parameters(), self.cfg.grad_max_l2_norm)
         self.opt.step()
         self.it += 1
-        return loss.item(), norm
+        return loss, norm
 
     def valid(self, update=False):
         self.model.eval()
@@ -135,7 +143,7 @@ class Training:
                 logits = self.model_compiled(x)
                 loss += optim.cross_entropy(logits, y_targets).item()
             loss /= batches
-        if loss < self.best_valid_loss:
+        if self.it >= 0.8 * self.cfg.schedule.iter and loss < self.best_valid_loss:
             self.best_valid_loss = loss
             if update:
                 self.save("best")
@@ -150,28 +158,38 @@ class Training:
         avg_norm = 0
         cnt = 0
         self.run.log({'valid/loss': self.valid(False), 'tokens_seen': self.get_tokens_seen()}, step=self.it)
-        while self.it < self.cfg.schedule.iter:
+        timeout = OmegaConf.select(self.cfg, "schedule.timeout", default=float("inf"))
+        if timeout <= 0:
+            timeout = float("inf")
+        iters = float("inf") if timeout != float("inf") else OmegaConf.select(self.cfg, "schedule.iter",
+                                                                              default=float("inf"))
+        while self.it < iters:
+            # print(self.it)
             loss, norm = self.train_step()
             train_loss += loss
             avg_norm += norm
             cnt += 1
-            if self.it % self.cfg.schedule.log_interval == 0:
-                self.run.log({'train/loss': train_loss / cnt,
+            tle = time.perf_counter() - self.start > timeout
+            if self.it % self.cfg.schedule.log_interval == 0 or tle:
+                avg_train_loss = (train_loss / cnt).item()
+                self.run.log({'train/loss': avg_train_loss,
                               'train/norm': avg_norm / cnt,
                               'train/lr': self.get_lr(),
                               'tokens_seen': self.get_tokens_seen()}, step=self.it)
-                if np.isnan(train_loss):
+                if np.isnan(avg_train_loss):
                     print('ERROR: train_loss is NaN')
                     break
                 train_loss = 0
                 avg_norm = 0
                 cnt = 0
-            if self.it % self.cfg.schedule.valid_interval == 0:
+            if self.it % self.cfg.schedule.valid_interval == 0 or tle:
                 self.run.log({'valid/loss': self.valid(True)}, step=self.it)
             if self.it % self.cfg.schedule.save_interval == 0:
                 self.save('latest')
             if self.it % self.cfg.schedule.milestone_interval == 0:
                 self.save(f'{self.it:06d}')
+            if tle:
+                break
         # res = self.valid(batches=4*self.config['training']['valid_batches'])
         # self.logger.log({'score': res})
         self.run.finish()

@@ -1,0 +1,39 @@
+defaults:
+  - schedule: owtb64p2
+  - model: owt512-wtn6
+  - _self_
+
+data:
+  train: 'data/owt_train.npy'
+  valid: 'data/owt_valid.npy'
+
+dir: '/cs336-1/'
+output: 'runs/owt-b64p2'
+output_timestamp: true
+resume: null
+seed: 6767
+device: null
+remote: true
+compile: true
+f32mm_precision: high
+autocast: false
+
+grad_max_l2_norm: 1.0
+
+optimizer:
+  weight_decay: 0.01
+  betas: [0.9, 0.999]
+  eps: 1e-8
+
+lr:
+  max_lr: 2e-3
+  min_lr_ratio: 0.1
+  warmup_iters: 400
+  cosine_iters: 40000
+  warmup_ratio: 0.02
+  cosine_ratio: 1.0
+
+wandb:
+  entity: "wangzhazha21-"
+  project: "my-awesome-project"
+

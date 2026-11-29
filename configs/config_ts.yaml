@@ -3,7 +3,7 @@ data:
   valid: 'data/TinyStoriesV2-GPT4-valid.npy'
 
 dir: '/cs336-1/'
-output: 'runs/ts'
+output: 'runs/ts-wtn6-cast'
 output_timestamp: true
 resume: null
 seed: 6767
@@ -11,6 +11,7 @@ device: null
 remote: true
 compile: true
 f32mm_precision: high
+autocast: true
 
 grad_max_l2_norm: 1.0
 
@@ -31,6 +32,7 @@ model:
   num_heads: 16
   d_ff: 1344
   rope_theta: 10000
+  weight_tie: true
 
 optimizer:
   weight_decay: 0.01

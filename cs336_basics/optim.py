@@ -56,8 +56,12 @@ class AdamW(torch.optim.Optimizer):
                     continue
                 state = self.state[p]  # Get state associated with p.
                 t = state.get("t", 1)  # Get iteration number from the state, or 0.
-                m = state.get("m", torch.zeros_like(p.data))
-                v = state.get("v", torch.zeros_like(p.data))
+                m = state.get("m")
+                v = state.get("v")
+                if m is None:
+                    m = torch.zeros_like(p.data)
+                if v is None:
+                    v = torch.zeros_like(p.data)
                 grad = p.grad.data  # Get the gradient of loss with respect to p.
                 lr_t = lr * math.sqrt(1 - beta2 ** t) / (1 - beta1 ** t)
                 p.data *= (1 - lr * weight_decay)
@@ -89,4 +93,4 @@ def gradient_clipping(parameters: Iterable[torch.nn.Parameter], max_l2_norm: flo
     for param in parameters:
         if param.grad is not None:
             param.grad *= scale
-    return norm * scale
+    return norm
